@@ -29,6 +29,24 @@ answered=0
 unbound=0
 silent=0
 
+# Players can join once the server answers Steam's query. Said once per generation, in the line the
+# dashboard reads, and quickly: the loop below only wakes every `interval` seconds, which is a long
+# time to leave a customer on "Loading world" when the answer is already there.
+ready_wait=0
+while :; do
+  [ -f "${FLUX_RESTART_MARKER}" ] && exit 0
+  # No pid check: the game takes a few seconds to appear after the launch, and the supervisor ends
+  # this script with the generation anyway.
+  if flux_players_online >/dev/null; then
+    flux_log "server healthy for the first time this boot (the server answers Steam's query)"
+    break
+  fi
+  # Stop looking after an hour: a world that has not loaded by then is the main loop's business.
+  ready_wait=$((ready_wait + 5))
+  [ "${ready_wait}" -ge 3600 ] && break
+  sleep 5
+done
+
 while :; do
   sleep "${interval}"
   # A restart already under way (the schedule, or a stop) is not ours to judge.

@@ -297,6 +297,28 @@ flux_players_online() {
   python3 "${FLUX_A2S}" "$(flux_query_port "${FLUX_CONFIG}")" 2>/dev/null
 }
 
+# The boot phase, one `[flux] phase=<name>` line per change, which the hub's dashboard reads
+# (src/games/palworld/readiness.js in games-website parses the same shape for Palworld). Without it
+# a container still pulling 8 GB through SteamCMD is "running" by every signal the website has.
+#   installing  the server files are not on disk yet (a rebuilt container, a first deploy)
+#   starting    the files are in place and the game is not launched yet (a Steam update, the prefix)
+#   loading     the game is launched and reading the world
+# Ready is announced separately, by the watchdog, as "server healthy for the first time this boot".
+#   $1 installed   1 when the game's exe is on disk
+#   $2 pid_present 1 when a game process exists
+flux_boot_phase() {
+  local installed="$1" pid_present="$2"
+  [ "${installed}" = "1" ]   || { printf 'installing'; return; }
+  [ "${pid_present}" = "1" ] || { printf 'starting';   return; }
+  printf 'loading'
+}
+
+# Healthy = the game process exists AND the server answers Steam's query on its port. Used by the
+# image's HEALTHCHECK: until the world is loaded this fails, and Docker reports `(health: starting)`.
+flux_healthy() {
+  [ -n "$(flux_game_pid)" ] && flux_players_online >/dev/null
+}
+
 # ---------------------------------------------------------------------------------------------
 # Mods: EML, the Enshrouded Mod Loader (github.com/Brabb3l/kfc-parser). See flux-mods.py.
 #

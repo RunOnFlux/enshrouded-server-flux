@@ -29,6 +29,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"; kill "${fake_pid:-}" 2>/dev/null' EXIT
 
 # --- Restart time ------------------------------------------------------------------------------
+check "no files: installing" "installing" "$(flux_boot_phase 0 0)"
+check "files, no process: starting" "starting" "$(flux_boot_phase 1 0)"
+check "process up: loading" "loading" "$(flux_boot_phase 1 1)"
 check "05:00 is minute 300" "300" "$(flux_restart_minute_of_day 05:00)"
 check "5:07 is minute 307" "307" "$(flux_restart_minute_of_day 5:07)"
 check "23:59 is the last minute" "1439" "$(flux_restart_minute_of_day 23:59)"

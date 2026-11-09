@@ -78,10 +78,11 @@ ENV FLUX_IMAGE_VERSION=${FLUX_IMAGE_VERSION} \
     FLUX_BASE_IMAGE=${BASE_IMAGE} \
     FLUX_EML_VERSION=${EML_VERSION}
 
-# FluxOS does not act on health; this is for anyone running the image by hand. A first start
+# Healthy once the game process exists AND answers Steam's query on its port, so Docker reports
+# `(health: starting)` through the install and the world load, and the hub's dashboard can tell a
+# server that is up from one that is still coming up. FluxOS does not act on health. A first start
 # downloads about 9 GB, so the grace is generous.
-# The game's own process, not Proton's launcher, which also has the exe in its command line.
-HEALTHCHECK --interval=60s --timeout=10s --start-period=30m --retries=3 \
-    CMD ["bash", "-c", "source /opt/flux/flux-lib.sh && [ -n \"$(flux_game_pid)\" ]"]
+HEALTHCHECK --interval=60s --timeout=10s --start-period=60m --retries=3 \
+    CMD ["bash", "-c", "source /opt/flux/flux-lib.sh && flux_healthy"]
 
 CMD ["/opt/flux/flux-entrypoint.sh"]

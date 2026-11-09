@@ -114,6 +114,9 @@ update_server() {
     flux_log "SKIP_UPDATE is set: not updating the server files"
     return 0
   fi
+  # Files on disk or not decides the phase a customer sees: an install is minutes of download, an
+  # update of an installed server is seconds.
+  flux_log "phase=$(flux_boot_phase "$([ -f "${g}/${FLUX_GAME_PROCESS}" ] && echo 1 || echo 0)" 0)"
   if [ "${2:-0}" = "1" ] || flux_update_validates "$1"; then
     validate=(validate)
     flux_log "updating the server from Steam (app ${FLUX_STEAM_APP}), checking every file"
@@ -349,6 +352,7 @@ start_generation() {
     launcher_pid=$!
   fi
 
+  flux_log "phase=loading"
   /opt/flux/flux-scheduler.sh &
   scheduler_pid=$!
   /opt/flux/flux-watchdog.sh &

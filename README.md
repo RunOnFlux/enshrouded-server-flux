@@ -89,6 +89,12 @@ These were measured on 2026-10-01, on build 2278520 under GE-Proton10-26:
   and a plain update 16 s. So everything except the daily restart validates.
 - **A stop is answered at once, even during an update.** SteamCMD runs in the background and is
   waited on, so `docker stop` mid-download exits within a second, without starting the server.
+- **Boot phase and health (2026-11-09).** One `[flux] phase=installing|starting|loading` line per
+  change, then `server healthy for the first time this boot` when the server answers Steam's query
+  (the watchdog polls every 5 s until then). The HEALTHCHECK is now "game process AND query answered",
+  with a 60 minute start period, so Docker says `(health: starting)` through an 8 GB install and the
+  world load. The hub dashboard reads both. Checked on a 1.0.0.0 server: loading at launch,
+  healthy 16 s later.
 - **The watchdog was checked with a frozen game.** With the game stopped (SIGSTOP), its process
   and port stay up but the query goes silent. The watchdog asked it to exit, the supervisor
   killed it after `FLUX_STOP_GRACE` and started a validated generation.
