@@ -18,6 +18,12 @@ on:
     # security-update rule.
     - cron: '0 6 * * 1'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Push the image when it differs from the published one. false = build and compare only.'
+        type: boolean
+        required: false
+        default: true
 
 env:
   IMAGE_NAME: runonflux/enshrouded-server-flux
@@ -40,13 +46,15 @@ jobs:
       - name: Unit tests
         run: ./tests/test-flux.sh
 
-  # Is there anything to publish? Always yes for a push or a manual run; for the scheduled run, see
+  # Is there anything to publish? Always yes for a manual run; for a scheduled run or a push, see
   # .github/ci/needs-rebuild.sh.
   check:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.check.outputs.build }}
+      fresh: ${{ steps.check.outputs.fresh }}
+      revision: ${{ steps.check.outputs.revision }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -74,27 +82,62 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push
+      # Built first and pushed only when it is a different image from the published one: a
+      # build that came entirely from the cache is the published image again, and pushing it
+      # would still give :latest a new digest (a fresh attestation) - every server restarts
+      # for nothing, and a node holding both digests redeployed every six hours until FluxOS
+      # compared all of them. See .github/ci/publish-gate.sh.
+      - name: Build
+        id: candidate
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          provenance: false
+          # A build for package updates skips the cache, or it replays the old package layer.
+          no-cache: ${{ needs.check.outputs.fresh == 'true' }}
+          outputs: type=oci,dest=/tmp/candidate.tar
+          build-args: |
+            FLUX_IMAGE_VERSION=${{ needs.check.outputs.revision }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.check.outputs.revision }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Same image as the published one?
+        id: gate
+        env:
+          METADATA: ${{ steps.candidate.outputs.metadata }}
+        run: |
+          config="$(jq -r '."containerimage.config.digest" // empty' <<<"${METADATA}")"
+          [ -n "${config}" ] || { echo "::error::the build reported no config digest"; exit 1; }
+          .github/ci/publish-gate.sh "${IMAGE_NAME}" "${config}"
+
+      # The same inputs again, every layer from the cache the step above just wrote.
+      - name: Push
+        id: push
+        if: steps.gate.outputs.publish == 'true' && github.event.inputs.publish != 'false'
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           build-args: |
-            FLUX_IMAGE_VERSION=${{ github.sha }}
+            FLUX_IMAGE_VERSION=${{ needs.check.outputs.revision }}
           tags: |
             ${{ env.IMAGE_NAME }}:latest
-            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+            ${{ env.IMAGE_NAME }}:${{ needs.check.outputs.revision }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.check.outputs.revision }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       # The image must still have what the supervisor calls: Wine, the base image's
       # SteamCMD where the scripts expect them, tzdata for TZ, and the scripts themselves.
       - name: Smoke test the published image
+        if: steps.gate.outputs.publish == 'true' && github.event.inputs.publish != 'false'
         run: |
-          docker run --rm --entrypoint bash "${IMAGE_NAME}:${{ github.sha }}" -c '
+          docker run --rm --entrypoint bash "${IMAGE_NAME}:${{ needs.check.outputs.revision }}" -c '
             set -e
             test "$(id -u)" = 10000
             wine --version | grep -q "^wine-10"

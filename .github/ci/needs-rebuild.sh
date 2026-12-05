@@ -6,7 +6,7 @@
 # Writes to $GITHUB_OUTPUT:
 #   build        true or false
 #
-# A push or a manual run always builds. A SCHEDULED run builds only when there is something to
+# A manual run always builds; a push or a scheduled run only when an input changed. A SCHEDULED run builds only when there is something to
 # apply, because every image published as :latest restarts every server running it (FluxOS
 # compares each app's tag digest every six hours and soft-redeploys onto a new one, with no
 # warning in game), and a rebuild of unchanged inputs still gets a new digest.
@@ -29,7 +29,34 @@ set -euo pipefail
 image="${1:?image}"
 out="${GITHUB_OUTPUT:-/dev/stdout}"
 
-if [ "${GITHUB_EVENT_NAME:-}" != "schedule" ]; then
+# This image takes no package updates on a schedule (the base is pinned by digest in the
+# Dockerfile), so a build is never FOR package updates: fresh is always false.
+echo "fresh=false" >>"${out}"
+
+# The image inputs: the Dockerfile, VERSION, and every path a COPY/ADD takes.
+inputs=(Dockerfile VERSION)
+while read -r line; do
+  read -ra words <<<"${line}"
+  words=("${words[@]:1}")
+  sources=()
+  for w in "${words[@]}"; do
+    [[ "${w}" == --* ]] || sources+=("${w}")
+  done
+  unset 'sources[${#sources[@]}-1]'
+  inputs+=("${sources[@]}")
+# (A COPY continued with a trailing backslash is joined first.)
+done < <(sed -e ':a' -e '/\\$/{N;s/\\\n/ /;ba}' Dockerfile | grep -E '^(COPY|ADD)[[:space:]]' | grep -v -- '--from=' || true)
+
+# The revision the build records (FLUX_IMAGE_VERSION, the revision label, the commit tag): the
+# last commit that touched an input, so a commit to CI, tests or docs builds the image already
+# published - which .github/ci/publish-gate.sh refuses to push again.
+input_revision="$(git log -1 --format=%H -- "${inputs[@]}")"
+[ -n "${input_revision}" ] || input_revision="$(git rev-parse HEAD)"
+echo "revision=${input_revision}" >>"${out}"
+echo "image inputs last changed in ${input_revision:0:12}"
+
+# A manual run always builds; a push or a scheduled run only when an input changed.
+if [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ] || [ -z "${GITHUB_EVENT_NAME:-}" ]; then
   echo "build=true" >>"${out}"
   echo "a ${GITHUB_EVENT_NAME:-manual} run: building"
   exit 0
@@ -45,18 +72,6 @@ published_label() {
 head_sha="$(git rev-parse HEAD)"
 revision="$(published_label org.opencontainers.image.revision)"
 pending=false
-inputs=(Dockerfile VERSION)
-while read -r line; do
-  read -ra words <<<"${line}"
-  words=("${words[@]:1}")
-  sources=()
-  for w in "${words[@]}"; do
-    [[ "${w}" == --* ]] || sources+=("${w}")
-  done
-  unset 'sources[${#sources[@]}-1]'
-  inputs+=("${sources[@]}")
-# (A COPY continued with a trailing backslash is joined first.)
-done < <(sed -e ':a' -e '/\\$/{N;s/\\\n/ /;ba}' Dockerfile | grep -E '^(COPY|ADD)[[:space:]]' | grep -v -- '--from=' || true)
 if [ -z "${revision}" ]; then
   pending=true
   echo "the published image records no revision (built before this check): pending"
